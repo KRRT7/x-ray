@@ -30,7 +30,7 @@ def is_ok_words(text: str) -> bool:
     text = " ".join(text.strip().split())
     text = re.sub(
         r"confidential|name +redacted|privileged?|re|red|reda|redac|redact|"
-        r"redacte|redacted|redacted +and +publicly +filed|",
+        r"redacte|redacted|redacted +and +publicly +filed",
         "",
         text,
         flags=re.IGNORECASE | re.MULTILINE,

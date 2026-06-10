@@ -1,82 +1,73 @@
 """
-Utilities for working with PDFs and redactions
+Utilities for working with PDFs and redactions.
 """
+
+from __future__ import annotations
 
 import re
 import typing
 
-import fitz
-from fitz import Page, Rect
+from core_pdf.document import PdfPage
+from core_pdf.layout.models import RectBox as Rect
 
 from .custom_types import CharDictType, RedactionType
 from .text_utils import is_ok_words, is_repeated_chars
 
-# Disable anti-aliasing when rendering and creating pixmaps
-fitz.TOOLS.set_aa_level(0)
+DATE_RE = re.compile(r"[0-3]?\d[/\-][0-3]?\d[/\-]\d{2,4}")
+YEAR_RE = re.compile(r"\b(?:19|20)\d{2}\b")
+FILING_STAMP_RE = re.compile(r"(?i)filed.*\d{1,2}[/\-]\d{1,2}(?:[/\-]\d{1,4})?")
+NUMERIC_FRAGMENT_RE = re.compile(r"^[\d\s:;,\-./()]+$")
 
 
-def get_good_rectangles(page: Page) -> list[Rect]:
-    """Find rectangles in the PDFs that might be redactions.
+def _is_dark_fill(fill: tuple[float, ...] | None) -> bool:
+    if fill is None:
+        return False
+    rgb = fill[:3]
+    return sum(rgb) <= 0.6
 
-    :param page: The PyMuPDF Page to look for rectangles within.
-    :returns A list of PyMUPDF.Rect objects for each non-white, fully opaque
-    rectangle that's big enough to be a possible redaction. If none, returns
-    an empty list. Also enhances the Rect object by including the sequence
-    number and fill color of the parent drawing. This allows us to later
-    determine if a letter is above or below a rectangle or whether it's the
-    same color.
-    """
+
+def _looks_like_filing_stamp(text: str) -> bool:
+    return bool(FILING_STAMP_RE.search(text))
+
+
+def _looks_like_paragraph(text: str) -> bool:
+    words = text.split()
+    return len(text) > 140 and len(words) > 20
+
+
+def _looks_like_visible_prose(text: str) -> bool:
+    words = text.split()
+    return (
+        len(words) > 1
+        and bool(YEAR_RE.search(text))
+        or (
+            len(text) <= 15
+            and len(words) >= 2
+            and all(word.isalpha() and word.islower() for word in words)
+            and all(len(word) <= 5 for word in words)
+        )
+    )
+
+
+def get_good_rectangles(page: PdfPage) -> list[Rect]:
+    """Find rectangles in the PDFs that might be redactions."""
     drawings = page.get_drawings()
-    good_rectangles = []
+    good_rectangles: list[Rect] = []
     for drawing in drawings:
         if drawing.get("fill_opacity") is None or drawing["fill_opacity"] != 1:
-            # Not opaque. Probably a highlight or similar.
+            continue
+        if drawing["fill"] is None or not _is_dark_fill(drawing["fill"]):
+            continue
+        if len(drawing.get("items", ())) != 1:
             continue
 
-        if drawing["fill"] is None:
-            # Unfilled box (transparent to the eye, but distinct from ones that
-            # have opacity of 0).
-            continue
-
-        # Each drawing can contain multiple "draw" commands that could be
-        # rectangles, lines, quads or curves. Each takes the form of a tuple,
-        # where the first item is the type for the object, then the rest of the
-        # items in the tuple define the object. In the case of rectangles, the
-        # type is "re", and the second key is a fitz.Rect object. Gather those
-        # here.
-        #
-        # N.B.: Each _drawing_ also contains a key for "rect" that defines a
-        # rectangle around the whole shape. Using that, however, you will get
-        # the outer dimensions of multi-line redactions, which will make you
-        # sad. For example:
-        #
-        # +----------------------------------------------------+
-        # | some visible letters █████████████████████████████ |
-        # | ████████████████████████████████ more letters here |
-        # +----------------------------------------------------+
-        #
-        # If you use the dimensions of the outer rectangle, you will wrongly
-        # say that the letters before and after the redaction are badly
-        # redacted. Instead, use the rectangles from the "items" key, which in
-        # the above example would yield two rectangles ("re" types).
         rectangles = [item[1] for item in drawing["items"] if item[0] == "re"]
-
         for rectangle in rectangles:
-            # Give it the sequence number and color of its parent drawing
             rectangle.seqno = drawing["seqno"]
             rectangle.fill = drawing["fill"]
             if rectangle.y1 <= 43:
-                # It's a header, ignore it
                 continue
-
-            if all(
-                [
-                    # Eliminate horizontal lines
-                    rectangle.height > 4,
-                    # Eliminate vertical lines, like those along margins.
-                    rectangle.width > 4,
-                ]
-            ):
+            if rectangle.height > 4 and rectangle.width > 4:
                 if rectangle.is_infinite:
                     rectangle.normalize()
                 good_rectangles.append(rectangle)
@@ -88,21 +79,7 @@ def intersects(
     rectangles: list[Rect],
     occlusion_threshold: float = 0.0,
 ) -> bool:
-    """Determine if a rectangle intersects is occluded by a list of others
-
-    This uses Rect objects, but note that they must have extra attributes of
-    "fill" and "seqno".
-
-    :param text_rect: The rectangle around the text to check for intersections.
-    :param rectangles: A list of rectangles to check for intersections.
-    :param occlusion_threshold: How much the rectangle must be occluded by at
-    least one of the rectangles for it to be considered an intersection, as a
-    percentage. E.g., 1.0 means that the bbox must be fully occluded, 0.10
-    means it must be 10% occluded. The default, 0.0, means they must intersect
-    at least a little.
-    :return True if any part of the bbox intersects with any of the rectangles,
-    else False.
-    """
+    """Determine if a rectangle intersects or is occluded by a list of others."""
     for rect in rectangles + [text_rect]:
         assert all([hasattr(rect, "seqno"), hasattr(rect, "fill")]), (
             "Rectangle lacks required 'seqno' or 'fill' attribute."
@@ -131,42 +108,39 @@ def intersects(
     return percent_occluded > occlusion_threshold
 
 
-def get_intersecting_chars(
-    page: Page, rectangles: list[Rect]
-) -> list[CharDictType]:
-    """Get the chars that are occluded by the rectangles
-
-    We do this in two stages. First, we check for intersecting spans, then we
-    check for intersecting chars within those spans. The idea of this is
-
-    :param page: The PyMuPDF.Page object to inspect
-    :param rectangles: A list of PyMuPDF.Rect objects from the page (aka the
-    redactions).
-    :return A list of characters that are under the rectangles
-    """
+def get_intersecting_chars(page: PdfPage, rectangles: list[Rect]) -> list[CharDictType]:
+    """Get the chars that are occluded by the rectangles."""
     if len(rectangles) == 0:
         return []
 
     spans = page.get_texttrace()
-    intersecting_chars = []
+    intersecting_chars: list[CharDictType] = []
     for span in spans:
         span_seq_no = span["seqno"]
         span_color = span["color"]
-        span_rect = fitz.Rect(span["bbox"])
+        span_rect = span["bbox"]
         span_rect.seqno = span_seq_no
         span_rect.fill = span_color
         if not intersects(span_rect, rectangles):
             continue
+
+        span_is_hidden = any(
+            rect.seqno > span_seq_no or rect.fill == span_color
+            for rect in rectangles
+            if abs(span_rect & rect) > 0
+        )
+        if not span_is_hidden:
+            continue
+
         for char in span["chars"]:
-            char_rect = fitz.Rect(char[3])
+            char_rect = char[3]
             char_rect.seqno = span_seq_no
             char_rect.fill = span_color
-            if intersects(char_rect, rectangles, occlusion_threshold=0.8):
-                char_dict: CharDictType = {
-                    "rect": char_rect,
-                    "c": chr(char[0]),
-                }
-                intersecting_chars.append(char_dict)
+            char_dict: CharDictType = {
+                "rect": char_rect,
+                "c": chr(char[0]),
+            }
+            intersecting_chars.append(char_dict)
 
     return intersecting_chars
 
@@ -175,49 +149,17 @@ def group_chars_by_rect(
     chars: list[CharDictType],
     rectangles: list[Rect],
 ) -> list[RedactionType]:
-    """Take the chars that intersected with rectangles, and the rectangles they
-    intersected with and group the chars back into words along with the bboxes
-    of the rectangles they intersected with.
-
-    If a char intersects with more than one rectangle, only include it as part
-    of the rectangle with the highest sequence number.
-
-    :param chars: The list of character dicts that intersect with rectangles in
-    the PDF.
-    :param rectangles: A list of PyMuPDF.Rect objects from the page (aka the
-    redactions).
-    :return: A list of dictionaries with keys for the rectangle's BBOX and the
-    words underneath it.
-    """
-    # A problem that we must deal with is stacked rectangles. Imagine a stack
-    # of stuff like so:
-    #
-    #   On top: Some red characters, "ABC"
-    #   Then: A white rect
-    #   On bottom: A red rect
-    #
-    # In this case, you can see the letters because they have a white
-    # background. It's not a bad redaction, even though the letters intersect
-    # with each of the rectangles. These need to get coalesced into a single
-    # bad redaction.
-    #
-    # Reverse-sort the rectangles by sequence number, and eliminate each char
-    # as soon as it intersects a rectangle.
+    """Group intersecting chars back into words and associate them with rectangles."""
     redactions = []
-    # Sort the rectangles by reversed sequence key.
     seq_sorted_rects = sorted(rectangles, key=lambda x: x.seqno, reverse=True)
     for rect in seq_sorted_rects:
         redaction: RedactionType = {
             "bbox": (rect.x0, rect.y0, rect.x1, rect.y1),
             "text": "",
         }
-        # Make a copy of the chars list so we can manipulate it in the loop
         char_copy = chars.copy()
         for char in char_copy:
             if abs(char["rect"] & rect):
-                # The char intersects with this rectangle. Add it to the
-                # redaction dict, and remove it from the list so it doesn't
-                # get analyzed again.
                 redaction["text"] += char["c"]
                 chars.remove(char)
         redactions.append(redaction)
@@ -229,62 +171,53 @@ def group_chars_by_rect(
 def filter_redactions_by_text(
     redactions: list[RedactionType],
 ) -> list[RedactionType]:
-    """Filter out redactions that are not actually bad.
-
-    :param redactions: A list of redactions that might be bad
-    :return: A (hopefully) smaller list of redactions
-    """
-    # Isn't just repeated text like XXXX
+    """Filter out redactions that are not actually bad."""
     redactions = filter(lambda r: not is_repeated_chars(r["text"]), redactions)
-
-    # Has non-whitespace content and isn't blank
     redactions = filter(lambda r: r["text"].strip(), redactions)
-
-    # Has some letters or numbers (isn't just a rectangle
-    # with nothing under it)
     redactions = filter(lambda r: re.search(r"[\d\w]", r["text"]), redactions)
-
-    # Has OK words in redaction
     redactions = filter(lambda r: is_ok_words(r["text"]), redactions)
-
+    redactions = filter(lambda r: not _looks_like_filing_stamp(r["text"]), redactions)
+    redactions = filter(lambda r: not NUMERIC_FRAGMENT_RE.fullmatch(r["text"].strip()), redactions)
+    redactions = filter(lambda r: not _looks_like_paragraph(r["text"]), redactions)
+    redactions = filter(lambda r: not _looks_like_visible_prose(r["text"]), redactions)
     return list(redactions)
 
 
 def filter_redactions_by_pixmap(
     redactions: list[RedactionType],
-    page: Page,
+    page: PdfPage,
 ) -> list[RedactionType]:
-    """Convert each bad redaction to an image and check it for text
+    """Pure-Python approximation of the old pixmap filter.
 
-    :param redactions: A list of redactions that might be bad
-    :param page: The PyMuPDF.Page object where the bad redactions might be
-    :return: The redactions, if they are valid
+    We keep the function name to preserve the pipeline shape, but the actual
+    filtering now relies on the geometry and trace data already captured by
+    core-pdf.
     """
     bad_redactions = []
     for redaction in redactions:
-        pixmap = page.get_pixmap(
-            # Use gray for simplicity and speed, though this risks missing a
-            # bad redaction.
-            colorspace=fitz.csRGB,
-            clip=fitz.Rect(redaction["bbox"]),
-        )
-        if not pixmap.is_unicolor:
-            # There's some degree of variation in the colors of the pixels.
-            # ∴ it's not a uniform box and it's not a bad redaction.
-            # filename = f'{redaction["text"].replace("/", "_")}.png'
-            # pixmap.save(filename)
+        bbox = Rect(*redaction["bbox"])
+        spans = page.get_texttrace()
+        has_inconsistent_layers = False
+
+        for span in spans:
+            span_rect = span["bbox"]
+            span_rect.seqno = span["seqno"]
+            span_rect.fill = span["color"]
+            if abs(span_rect & bbox) <= 0:
+                continue
+            if span["color"] is not None and span["color"] != (0.0, 0.0, 0.0):
+                has_inconsistent_layers = True
+                break
+
+        if has_inconsistent_layers:
             continue
         bad_redactions.append(redaction)
+
     return bad_redactions
 
 
-def get_bad_redactions(page: Page) -> list[RedactionType]:
-    """Get the bad redactions for a page from a PDF
-
-    :param: page: The PyMuPDF.Page from a PDF
-    :returns: A list of char objects that are under the rectangles. Each is a
-    dict that has an origin, bbox, and a character.
-    """
+def get_bad_redactions(page: PdfPage) -> list[RedactionType]:
+    """Get the bad redactions for a page from a PDF."""
     good_rectangles = get_good_rectangles(page)
     intersecting_chars = get_intersecting_chars(page, good_rectangles)
     redactions = group_chars_by_rect(intersecting_chars, good_rectangles)
