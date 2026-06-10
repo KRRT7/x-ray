@@ -9,7 +9,7 @@ name = "x-ray"
 version = "0.3.6"
 description = "A library and microservice to find bad redactions in PDFs"
 authors = [{ name = "Free Law Project", email = "info@free.law" }]
-requires-python = ">=3.10"
+requires-python = ">=3.12"
 readme = "README.md"
 license = "BSD-2-Clause"
 keywords = [
@@ -24,8 +24,6 @@ classifiers = [
     "Operating System :: OS Independent",
     "Programming Language :: Python",
     "Programming Language :: Python :: 3",
-    "Programming Language :: Python :: 3.10",
-    "Programming Language :: Python :: 3.11",
     "Programming Language :: Python :: 3.12",
     "Programming Language :: Python :: 3.13",
     "Programming Language :: Python :: 3.14",
@@ -34,7 +32,7 @@ classifiers = [
     "Topic :: Software Development :: Libraries :: Python Modules",
 ]
 dependencies = [
-    "PyMuPDF==1.24.14",
+    "core-pdf",
     "requests>=2.26.0",
 ]
 
@@ -93,3 +91,6 @@ lint.ignore = [
   # if-else-block-instead-of-if-exp
   "SIM108",
 ]
+
+[tool.uv.sources]
+core-pdf = { path = "../../WarpForgeOrg/core-pdf", editable = true }

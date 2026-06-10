@@ -1,8 +1,8 @@
-"""Custom types for MyPy"""
+"""Custom types for MyPy."""
 
 from typing import TypedDict
 
-from fitz import Rect
+from core_pdf.layout.models import RectBox as Rect
 
 
 class RedactionType(TypedDict):

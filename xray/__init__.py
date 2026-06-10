@@ -7,7 +7,7 @@ import sys
 from pathlib import Path
 
 import requests
-from fitz import Document
+from core_pdf.document import PdfDocument
 
 from .custom_types import PdfRedactionsDict
 from .pdf_utils import get_bad_redactions
@@ -25,24 +25,22 @@ def inspect(file: str | bytes | Path) -> PdfRedactionsDict:
     are found, returns an empty dict.
     """
     if isinstance(file, bytes):
-        pdf = Document(stream=file, filetype="pdf")
+        pdf_source = file
     elif isinstance(file, str) and file.startswith("https://"):
         r = requests.get(file, timeout=10)
         r.raise_for_status()
-        pdf = Document(stream=r.content, filetype="pdf")
+        pdf_source = r.content
     else:
         # str filepath or Pathlib Path
-        pdf = Document(file)
+        pdf_source = file
 
-    bad_redactions = {}
-    for page_number, page in enumerate(pdf, start=1):
-        redactions = get_bad_redactions(page)
-        if redactions:
-            bad_redactions[page_number] = redactions
-    pdf.close()
-    bad_redactions = check_if_all_dates(bad_redactions)
-
-    return bad_redactions
+    with PdfDocument(pdf_source) as pdf:
+        bad_redactions = {}
+        for page_number, page in enumerate(pdf.pages, start=1):
+            redactions = get_bad_redactions(page)
+            if redactions:
+                bad_redactions[page_number] = redactions
+    return check_if_all_dates(bad_redactions)
 
 
 def cli(args=None):
