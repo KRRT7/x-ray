@@ -13,7 +13,6 @@ from core_pdf.layout.models import RectBox as Rect
 from .custom_types import CharDictType, RedactionType
 from .text_utils import is_ok_words, is_repeated_chars
 
-DATE_RE = re.compile(r"[0-3]?\d[/\-][0-3]?\d[/\-]\d{2,4}")
 YEAR_RE = re.compile(r"\b(?:19|20)\d{2}\b")
 FILING_STAMP_RE = re.compile(r"(?i)filed.*\d{1,2}[/\-]\d{1,2}(?:[/\-]\d{1,4})?")
 NUMERIC_FRAGMENT_RE = re.compile(r"^[\d\s:;,\-./()]+$")
@@ -47,6 +46,16 @@ def _looks_like_visible_prose(text: str) -> bool:
             and all(len(word) <= 5 for word in words)
         )
     )
+
+
+def _intersection_area(a: Rect, b: Rect) -> float:
+    x0 = max(a.x0, b.x0)
+    y0 = max(a.y0, b.y0)
+    x1 = min(a.x1, b.x1)
+    y1 = min(a.y1, b.y1)
+    if x1 <= x0 or y1 <= y0:
+        return 0.0
+    return (x1 - x0) * (y1 - y0)
 
 
 def get_good_rectangles(page: PdfPage) -> list[Rect]:
@@ -85,25 +94,20 @@ def intersects(
             "Rectangle lacks required 'seqno' or 'fill' attribute."
         )
 
-    overlapping_areas = []
-    for rect in rectangles:
-        intersecting_area = abs(text_rect & rect)
-        if intersecting_area > 0 and rect.seqno > text_rect.seqno:
-            # Intersecting text was drawn first, meaning it's behind the rect.
-            overlapping_areas.append(intersecting_area)
-            continue
-        if intersecting_area > 0 and rect.fill == text_rect.fill:
-            # Intersecting and same color. This makes text invisible even if
-            # it's drawn on top of the rect.
-            overlapping_areas.append(intersecting_area)
-            continue
-
-    if not overlapping_areas:
+    area_of_bbox = abs(text_rect.get_area())
+    if area_of_bbox <= 0:
         return False
 
-    greatest_occluded = max(overlapping_areas)
-    area_of_bbox = abs(text_rect.get_area())
+    greatest_occluded = 0.0
+    for rect in rectangles:
+        intersecting_area = _intersection_area(text_rect, rect)
+        if intersecting_area <= 0:
+            continue
+        if rect.seqno > text_rect.seqno or rect.fill == text_rect.fill:
+            greatest_occluded = max(greatest_occluded, intersecting_area)
 
+    if greatest_occluded <= 0:
+        return False
     percent_occluded = greatest_occluded / area_of_bbox
     return percent_occluded > occlusion_threshold
 
@@ -121,14 +125,13 @@ def get_intersecting_chars(page: PdfPage, rectangles: list[Rect]) -> list[CharDi
         span_rect = span["bbox"]
         span_rect.seqno = span_seq_no
         span_rect.fill = span_color
-        if not intersects(span_rect, rectangles):
-            continue
-
-        span_is_hidden = any(
-            rect.seqno > span_seq_no or rect.fill == span_color
-            for rect in rectangles
-            if abs(span_rect & rect) > 0
-        )
+        span_is_hidden = False
+        for rect in rectangles:
+            if _intersection_area(span_rect, rect) <= 0:
+                continue
+            if rect.seqno > span_seq_no or rect.fill == span_color:
+                span_is_hidden = True
+                break
         if not span_is_hidden:
             continue
 
@@ -150,19 +153,16 @@ def group_chars_by_rect(
     rectangles: list[Rect],
 ) -> list[RedactionType]:
     """Group intersecting chars back into words and associate them with rectangles."""
-    redactions = []
+    redactions: list[RedactionType] = []
     seq_sorted_rects = sorted(rectangles, key=lambda x: x.seqno, reverse=True)
     for rect in seq_sorted_rects:
-        redaction: RedactionType = {
-            "bbox": (rect.x0, rect.y0, rect.x1, rect.y1),
-            "text": "",
-        }
-        char_copy = chars.copy()
-        for char in char_copy:
-            if abs(char["rect"] & rect):
+        redactions.append({"bbox": (rect.x0, rect.y0, rect.x1, rect.y1), "text": ""})
+
+    for char in chars:
+        for redaction, rect in zip(redactions, seq_sorted_rects, strict=True):
+            if _intersection_area(char["rect"], rect) > 0:
                 redaction["text"] += char["c"]
-                chars.remove(char)
-        redactions.append(redaction)
+                break
 
     return redactions
 
@@ -194,16 +194,16 @@ def filter_redactions_by_pixmap(
     core-pdf.
     """
     bad_redactions = []
+    spans = page.get_texttrace()
     for redaction in redactions:
         bbox = Rect(*redaction["bbox"])
-        spans = page.get_texttrace()
         has_inconsistent_layers = False
 
         for span in spans:
             span_rect = span["bbox"]
             span_rect.seqno = span["seqno"]
             span_rect.fill = span["color"]
-            if abs(span_rect & bbox) <= 0:
+            if _intersection_area(span_rect, bbox) <= 0:
                 continue
             if span["color"] is not None and span["color"] != (0.0, 0.0, 0.0):
                 has_inconsistent_layers = True
