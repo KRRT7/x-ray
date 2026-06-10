@@ -2,7 +2,7 @@
 
 from typing import TypedDict
 
-from core_pdf.layout.models import RectBox as Rect
+from core_pdf.layout.models import RectBox
 
 
 class RedactionType(TypedDict):
@@ -19,5 +19,5 @@ PdfRedactionsDict = dict[int, list[RedactionType]]
 class CharDictType(TypedDict):
     """A type for a character dictionary"""
 
-    rect: Rect
+    rect: RectBox
     c: str
