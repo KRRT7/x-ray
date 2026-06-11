@@ -290,11 +290,13 @@ class IntegrationTest(TestCase):
             # the text and the path occupy the same x-y space, but one does
             # not occlude the other (note that you can plainly see the text).
             #
+            # More discussion: https://github.com/pymupdf/PyMuPDF/issues/1355
             "no_bad_redactions.2.1.pdf",
             "no_bad_redactions.3.1.pdf",
             # A white rectangle in this drawing occupies the same location as
             # the text across the top due clipping paths.
             #
+            # See: https://github.com/pymupdf/PyMuPDF/issues/1387
             "no_bad_redactions.3.2.pdf",
             "no_bad_redactions.4.1.pdf",
             # Lots of messy stuff starting on page five. The word "Article"

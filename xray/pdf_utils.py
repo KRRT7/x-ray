@@ -64,8 +64,11 @@ def get_good_rectangles(page: PdfPage) -> list[Rect]:
     good_rectangles: list[Rect] = []
     for drawing in drawings:
         if drawing.get("fill_opacity") is None or drawing["fill_opacity"] != 1:
+            # Not opaque. Probably a highlight or similar.
             continue
         if drawing["fill"] is None or not _is_dark_fill(drawing["fill"]):
+            # Unfilled box (transparent to the eye, but distinct from ones that
+            # have opacity of 0), or too light to be a redaction.
             continue
         if len(drawing.get("items", ())) != 1:
             continue
@@ -75,8 +78,14 @@ def get_good_rectangles(page: PdfPage) -> list[Rect]:
             rectangle.seqno = drawing["seqno"]
             rectangle.fill = drawing["fill"]
             if rectangle.y1 <= 43:
+                # It's a header, ignore it.
                 continue
-            if rectangle.height > 4 and rectangle.width > 4:
+            if (
+                # Eliminate horizontal lines.
+                rectangle.height > 4
+                # Eliminate vertical lines, like those along margins.
+                and rectangle.width > 4
+            ):
                 if rectangle.is_infinite:
                     rectangle.normalize()
                 good_rectangles.append(rectangle)
@@ -103,7 +112,12 @@ def intersects(
         intersecting_area = _intersection_area(text_rect, rect)
         if intersecting_area <= 0:
             continue
-        if rect.seqno > text_rect.seqno or rect.fill == text_rect.fill:
+        if rect.seqno > text_rect.seqno:
+            # Intersecting text was drawn first, meaning it's behind the rect.
+            greatest_occluded = max(greatest_occluded, intersecting_area)
+        elif rect.fill == text_rect.fill:
+            # Intersecting and same color. This makes text invisible even if
+            # it's drawn on top of the rect.
             greatest_occluded = max(greatest_occluded, intersecting_area)
 
     if greatest_occluded <= 0:
@@ -172,9 +186,13 @@ def filter_redactions_by_text(
     redactions: list[RedactionType],
 ) -> list[RedactionType]:
     """Filter out redactions that are not actually bad."""
+    # Isn't just repeated text like XXXX
     redactions = filter(lambda r: not is_repeated_chars(r["text"]), redactions)
+    # Has non-whitespace content and isn't blank
     redactions = filter(lambda r: r["text"].strip(), redactions)
+    # Has some letters or numbers (isn't just a rectangle with nothing under it)
     redactions = filter(lambda r: re.search(r"[\d\w]", r["text"]), redactions)
+    # Has OK words in redaction
     redactions = filter(lambda r: is_ok_words(r["text"]), redactions)
     redactions = filter(lambda r: not _looks_like_filing_stamp(r["text"]), redactions)
     redactions = filter(lambda r: not NUMERIC_FRAGMENT_RE.fullmatch(r["text"].strip()), redactions)
