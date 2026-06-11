@@ -2,7 +2,7 @@
 
 from typing import TypedDict
 
-from core_pdf.layout.models import RectBox
+from core_pdf.layout.geometry import RectBox
 
 
 class RedactionType(TypedDict):

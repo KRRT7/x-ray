@@ -7,7 +7,7 @@ import sys
 from pathlib import Path
 
 import requests
-from core_pdf.document import PdfDocument
+from core_pdf.api.document import PdfDocument
 
 from .custom_types import PdfRedactionsDict
 from .pdf_utils import get_bad_redactions

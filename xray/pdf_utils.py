@@ -7,8 +7,8 @@ from __future__ import annotations
 import re
 import typing
 
-from core_pdf.document import PdfPage
-from core_pdf.layout.models import RectBox as Rect
+from core_pdf.api.page import PdfPage
+from core_pdf.layout.geometry import RectBox as Rect
 
 from .custom_types import CharDictType, RedactionType
 from .text_utils import is_ok_words, is_repeated_chars
