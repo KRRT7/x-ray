@@ -1,5 +1,5 @@
 """
-Utilities for working with PDFs and redactions.
+Utilities for working with PDFs and redactions
 """
 
 from __future__ import annotations
@@ -7,7 +7,7 @@ from __future__ import annotations
 import re
 import typing
 
-from core_pdf.api.page import PdfPage
+from core_pdf.api.page import PdfPage as Page
 from core_pdf.layout.geometry import RectBox as Rect
 
 from .custom_types import CharDictType, RedactionType
@@ -58,7 +58,7 @@ def _intersection_area(a: Rect, b: Rect) -> float:
     return (x1 - x0) * (y1 - y0)
 
 
-def get_good_rectangles(page: PdfPage) -> list[Rect]:
+def get_good_rectangles(page: Page) -> list[Rect]:
     """Find rectangles in the PDFs that might be redactions."""
     drawings = page.get_drawings()
     good_rectangles: list[Rect] = []
@@ -126,7 +126,7 @@ def intersects(
     return percent_occluded > occlusion_threshold
 
 
-def get_intersecting_chars(page: PdfPage, rectangles: list[Rect]) -> list[CharDictType]:
+def get_intersecting_chars(page: Page, rectangles: list[Rect]) -> list[CharDictType]:
     """Get the chars that are occluded by the rectangles."""
     if len(rectangles) == 0:
         return []
@@ -203,7 +203,7 @@ def filter_redactions_by_text(
 
 def filter_redactions_by_pixmap(
     redactions: list[RedactionType],
-    page: PdfPage,
+    page: Page,
 ) -> list[RedactionType]:
     """Pure-Python approximation of the old pixmap filter.
 
@@ -234,7 +234,7 @@ def filter_redactions_by_pixmap(
     return bad_redactions
 
 
-def get_bad_redactions(page: PdfPage) -> list[RedactionType]:
+def get_bad_redactions(page: Page) -> list[RedactionType]:
     """Get the bad redactions for a page from a PDF."""
     good_rectangles = get_good_rectangles(page)
     intersecting_chars = get_intersecting_chars(page, good_rectangles)

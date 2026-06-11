@@ -7,7 +7,7 @@ import sys
 from pathlib import Path
 
 import requests
-from core_pdf.api.document import PdfDocument
+from core_pdf.api.document import PdfDocument as Document
 
 from .custom_types import PdfRedactionsDict
 from .pdf_utils import get_bad_redactions
@@ -34,7 +34,7 @@ def inspect(file: str | bytes | Path) -> PdfRedactionsDict:
         # str filepath or Pathlib Path
         pdf_source = file
 
-    with PdfDocument(pdf_source) as pdf:
+    with Document(pdf_source) as pdf:
         bad_redactions = {}
         for page_number, page in enumerate(pdf.pages, start=1):
             redactions = get_bad_redactions(page)

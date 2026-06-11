@@ -1,8 +1,8 @@
-"""Custom types for MyPy."""
+"""Custom types for MyPy"""
 
 from typing import TypedDict
 
-from core_pdf.layout.geometry import RectBox
+from core_pdf.layout.geometry import RectBox as Rect
 
 
 class RedactionType(TypedDict):
@@ -19,5 +19,5 @@ PdfRedactionsDict = dict[int, list[RedactionType]]
 class CharDictType(TypedDict):
     """A type for a character dictionary"""
 
-    rect: RectBox
+    rect: Rect
     c: str

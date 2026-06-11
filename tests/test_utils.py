@@ -8,7 +8,7 @@ from pathlib import Path
 from unittest import TestCase
 
 from core_pdf.api.document import PdfDocument
-from core_pdf.layout.geometry import RectBox
+from core_pdf.layout.geometry import RectBox as Rect
 
 import xray
 from xray.pdf_utils import (
@@ -71,9 +71,9 @@ class RectTest(TestCase):
 
 def rectangle_factory(
     bbox: tuple[float, ...], seqno: int, fill: float
-) -> RectBox:
+) -> Rect:
     """Factory for making little rectangles with extra attributes"""
-    r = RectBox(*bbox)
+    r = Rect(*bbox)
     r.seqno = seqno
     r.fill = fill
     return r
