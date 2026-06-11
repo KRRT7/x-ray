@@ -8,7 +8,7 @@ from __future__ import annotations
 import sys
 from pathlib import Path
 
-from core_pdf.document import PdfDocument
+from core_pdf.api.document import PdfDocument
 
 
 def main(argv: list[str]) -> int:
