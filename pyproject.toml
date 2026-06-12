@@ -93,4 +93,4 @@ lint.ignore = [
 ]
 
 [tool.uv.sources]
-core-pdf = { path = "../../WarpForgeOrg/core-pdf", editable = true }
+core-pdf = { path = "../../WarpForgeOrg/core/python/core-pdf", editable = true }

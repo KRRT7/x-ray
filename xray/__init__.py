@@ -2,50 +2,59 @@
 Find bad redactions.
 """
 
+from __future__ import annotations
+
 import json
 import sys
 from pathlib import Path
+from typing import TypedDict
 
 import requests
-from core_pdf.api.document import PdfDocument as Document
+from core_pdf.document.document import PdfDocument
 
-from .custom_types import PdfRedactionsDict
-from .pdf_utils import get_bad_redactions
-from .text_utils import check_if_all_dates
+
+class RedactionType(TypedDict):
+    bbox: tuple[float, ...]
+    text: str
+
+
+PdfRedactionsDict = dict[int, list[RedactionType]]
+
+
+def _resolve_source(file: str | bytes | Path) -> str | bytes | Path:
+    if isinstance(file, bytes):
+        return file
+    if isinstance(file, str) and file.startswith("https://"):
+        response = requests.get(file, timeout=10)
+        response.raise_for_status()
+        return response.content
+    return file
+
+
+def _is_reportable(candidate: object) -> bool:
+    return getattr(candidate, "class_name", None) == "bad_redaction" and getattr(candidate, "score", 0.0) >= 0.65
 
 
 def inspect(file: str | bytes | Path) -> PdfRedactionsDict:
-    """
-    Inspect a file for bad redactions and return a Dict with their info
-
-    :file: The PDF to process, as bytes if you have the file in memory (useful
-    if it's coming from the network), as a unicode string if you know the
-    path to the file on your local disk, or as a pathlib.Path object.
-    :return: A dict with the bad redaction information. If no bad redactions
-    are found, returns an empty dict.
-    """
-    if isinstance(file, bytes):
-        pdf_source = file
-    elif isinstance(file, str) and file.startswith("https://"):
-        r = requests.get(file, timeout=10)
-        r.raise_for_status()
-        pdf_source = r.content
-    else:
-        # str filepath or Pathlib Path
-        pdf_source = file
-
-    with Document(pdf_source) as pdf:
-        bad_redactions = {}
+    pdf_source = _resolve_source(file)
+    with PdfDocument(pdf_source) as pdf:
+        bad_redactions: PdfRedactionsDict = {}
         for page_number, page in enumerate(pdf.pages, start=1):
-            redactions = get_bad_redactions(page)
+            redactions = [
+                {"bbox": candidate.bbox, "text": candidate.hidden_text}
+                for candidate in page.get_redaction_analysis().candidates
+                if _is_reportable(candidate)
+            ]
             if redactions:
                 bad_redactions[page_number] = redactions
-    return check_if_all_dates(bad_redactions)
+    return bad_redactions
 
 
-def cli(args=None):
-    """Process command line arguments."""
+def cli(args: list[str] | None = None) -> None:
     if not args:
         args = sys.argv[1:]
     file = args[0]
     print(json.dumps(inspect(file), indent=2))
+
+
+__all__ = ["inspect", "cli"]
